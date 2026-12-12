@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import colorsys
+import math
 import random
 import time
+from collections import deque
 import cairo
 import gi
 gi.require_version("Gtk", "3.0")
@@ -23,7 +25,8 @@ PALETTE = {
     "blanc":  (0.8, 0.8, 0.8),
 }
 
-CHARS = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789"
+KATAKANA = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ"
+CHARS = KATAKANA + "0123456789"
 TAILLES = [10, 12, 14, 18]   # tailles possibles des caractères
 POIDS   = [3,  3,  3,  2]    # fréquence de chaque taille (même ordre)
 DENSITE = 3    # nombre de pluies : 1 = une par colonne de 14 px, 2-3 = très dense
@@ -31,9 +34,13 @@ FPS = 24         # fluidité
 FADE = 0.10      # longueur des traînées (plus petit = traînée plus longue)
 CYCLE = 20       # arc-en-ciel : secondes pour un tour complet de couleurs
 SPREAD = 1.0     # arc-en-ciel : écart de teinte gauche-droite (0 = même couleur partout)
+MIROIR = True    # katakana inversés comme dans le film
+CHANGEMENT = 0.2 # caractères qui changent dans les traînées (0 = aucun, 1 = beaucoup)
 # ------------------------------------------
 
 TMAX = max(TAILLES)
+# âge (en images) au-delà duquel une lettre est trop pâle pour être modifiée
+AGE_MAX = int(math.log(0.08) / math.log(1.0 - FADE))
 
 
 def couleur_trainee(pos, t):
@@ -51,12 +58,26 @@ def couleur_tete(pos, t):
     return tuple(v + (1.0 - v) * 0.75 for v in base)
 
 
+def ecrire(c, x, y, ch):
+    """Écrit un caractère à (x, y), en miroir si c'est un katakana."""
+    c.save()
+    if MIROIR and ch in KATAKANA:
+        c.translate(x + c.text_extents(ch).x_advance, y)
+        c.scale(-1, 1)
+    else:
+        c.translate(x, y)
+    c.move_to(0, 0)
+    c.show_text(ch)
+    c.restore()
+
+
 class Drop:
     """Une pluie : sa propre taille, vitesse et luminosité."""
     def __init__(self, w):
         self.size = random.choices(TAILLES, POIDS)[0]
         self.alpha = 0.35 + 0.65 * self.size / TMAX       # petit = terne (loin)
         self.speed = 0.35 + 0.65 * self.size / TMAX       # petit = lent
+        self.trail = deque()  # lettres récentes : [x, y, caractère, image de naissance]
         self.respawn(w, initial=True)
 
     def respawn(self, w, initial=False):
@@ -96,6 +117,7 @@ class Rain(Gtk.Window):
 
         self.surf = None
         self.drops = []
+        self.frame = 0
         self.area = Gtk.DrawingArea()
         self.area.connect("draw", self.on_draw)
         self.add(self.area)
@@ -114,6 +136,23 @@ class Rain(Gtk.Window):
         self.surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)  # masque des traînées
         self.drops = [Drop(w) for _ in range(int(w / 14 * DENSITE))]
 
+    def changer_lettre(self, c, d):
+        """Remplace parfois une lettre de la traînée, sans changer sa luminosité."""
+        while d.trail and self.frame - d.trail[0][3] > AGE_MAX:
+            d.trail.popleft()
+        if not d.trail or random.random() >= CHANGEMENT:
+            return
+        lettre = random.choice(d.trail)
+        x, y, ancien, naissance = lettre
+        lettre[2] = random.choice(CHARS)
+        c.set_font_size(d.size)
+        c.set_operator(cairo.OPERATOR_DEST_OUT)   # efface l'ancienne
+        c.set_source_rgba(1, 1, 1, 1)
+        ecrire(c, x, y, ancien)
+        c.set_operator(cairo.OPERATOR_OVER)
+        c.set_source_rgba(1, 1, 1, d.alpha * (1.0 - FADE) ** (self.frame - naissance))
+        ecrire(c, x, y, lettre[2])
+
     def on_draw(self, widget, cr):
         w, h = widget.get_allocated_width(), widget.get_allocated_height()
         if self.surf is None or self.surf.get_width() != w or self.surf.get_height() != h:
@@ -126,6 +165,7 @@ class Rain(Gtk.Window):
         c.set_operator(cairo.OPERATOR_OVER)
         c.select_font_face("Noto Sans CJK JP")
 
+        self.frame += 1
         for d in self.drops:
             d.acc += d.speed
             if d.acc >= 1.0:
@@ -133,12 +173,13 @@ class Rain(Gtk.Window):
                 if d.y >= 0:                        # l'ancienne tête rejoint la traînée
                     c.set_font_size(d.size)
                     c.set_source_rgba(1, 1, 1, d.alpha)
-                    c.move_to(d.x, (d.y + 1) * d.size)
-                    c.show_text(d.ch)
+                    ecrire(c, d.x, (d.y + 1) * d.size, d.ch)
+                    d.trail.append([d.x, (d.y + 1) * d.size, d.ch, self.frame])
                 d.y += 1
                 d.ch = random.choice(CHARS)
                 if (d.y + 1) * d.size > h and random.random() > 0.975:
                     d.respawn(w)
+            self.changer_lettre(c, d)
 
         # 2) Coloration du masque avec un dégradé qui défile
         t = (time.time() / CYCLE) % 1.0
@@ -161,8 +202,7 @@ class Rain(Gtk.Window):
                 r, g, b = couleur_tete(d.x / w, t)
                 cr.set_font_size(d.size)
                 cr.set_source_rgba(r, g, b, d.alpha)
-                cr.move_to(d.x, (d.y + 1) * d.size)
-                cr.show_text(d.ch)
+                ecrire(cr, d.x, (d.y + 1) * d.size, d.ch)
 
 
 win = Rain()

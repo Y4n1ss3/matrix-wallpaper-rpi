@@ -63,6 +63,8 @@ pkill -f "while true"; pkill -f matrix_rain
 | `DENSITE` | nombre de colonnes (1 = normal, 2-3 = très dense) |
 | `FPS` | fluidité (baisser à 20 si ça rame) |
 | `FADE` | longueur des traînées (plus petit = plus longues) |
+| `MIROIR` | katakana inversés comme dans le film (`True` / `False`) |
+| `CHANGEMENT` | fréquence des caractères qui changent dans les traînées (0 = aucun, 1 = beaucoup) |
 | `CYCLE` | arc-en-ciel : secondes pour un tour complet de couleurs |
 | `SPREAD` | arc-en-ciel : écart de teinte gauche-droite (0 = même couleur partout) |
 
